@@ -1,0 +1,18 @@
+# Build output
+/discovery-service
+/bin/
+/dist/
+
+# Test and coverage output
+*.out
+*.test
+coverage.*
+
+# Local snapshots
+*.snapshot.json
+state.json
+
+# Editors and OS files
+.idea/
+.vscode/
+.DS_Store

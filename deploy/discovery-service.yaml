@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The HeimdallOS Authors.
+#
+# Single-replica deployment of the discovery service with a volume for state
+# snapshots. The state lives in memory, so run exactly one replica: several
+# replicas behind one Service would each hold a different part of the clusters.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: discovery
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: discovery-service-state
+  namespace: discovery
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: discovery-service
+  namespace: discovery
+  labels:
+    app.kubernetes.io/name: discovery-service
+spec:
+  replicas: 1
+  strategy:
+    # The snapshot volume is ReadWriteOnce: stop the old pod before starting the new one.
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: discovery-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: discovery-service
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: discovery-service
+          image: ghcr.io/heimdallos/discovery-service:latest
+          args:
+            - --listen-addr=:3000
+            - --metrics-addr=:2122
+            - --snapshot-path=/data/state.json
+            - --snapshot-interval=1m
+            # Set when the gRPC traffic comes through an ingress controller
+            # that adds the client address to this header.
+            # - --client-ip-header=x-real-ip
+          ports:
+            - name: grpc
+              containerPort: 3000
+            - name: http-metrics
+              containerPort: 2122
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http-metrics
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http-metrics
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: state
+              mountPath: /data
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: discovery-service-state
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: discovery-service
+  namespace: discovery
+  labels:
+    app.kubernetes.io/name: discovery-service
+spec:
+  selector:
+    app.kubernetes.io/name: discovery-service
+  ports:
+    - name: grpc
+      port: 3000
+      targetPort: grpc
+      appProtocol: kubernetes.io/h2c
+    - name: http-metrics
+      port: 2122
+      targetPort: http-metrics
