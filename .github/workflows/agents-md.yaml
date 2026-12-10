@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The HeimdallOS Authors.
+#
+# Reports when AGENTS.md is out of date with the shared agent conventions in
+# HeimdallOS/.github. Informational: it does not block merging.
+name: agents-md
+"on":
+  pull_request:
+    paths:
+      - AGENTS.md
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: checkout conventions
+        uses: actions/checkout@v4
+        with:
+          repository: HeimdallOS/.github
+          path: .conventions
+          persist-credentials: false
+      - name: compare
+        run: |
+          if ! python3 -I .conventions/agent-conventions/generate.py check discovery-service AGENTS.md; then
+            echo "::warning file=AGENTS.md::AGENTS.md is out of date with HeimdallOS/.github/agent-conventions"
+          fi
