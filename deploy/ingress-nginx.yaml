@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The HeimdallOS Authors.
+#
+# Optional: publish the service over TLS through ingress-nginx, with the
+# certificate issued by cert-manager. Nodes then use
+# https://discovery.example.com/ as the endpoint.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: discovery-service
+  namespace: discovery
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: GRPC
+    # Watch streams stay open for a long time.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [discovery.example.com]
+      secretName: discovery-service-tls
+  rules:
+    - host: discovery.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: discovery-service
+                port:
+                  name: grpc
