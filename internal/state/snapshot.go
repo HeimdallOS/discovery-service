@@ -78,7 +78,8 @@ func (s *State) WriteSnapshot(w io.Writer) error {
 }
 
 // ReadSnapshot loads affiliates from a snapshot written by WriteSnapshot into an
-// empty state. Expired entries are skipped, and entries over the configured limits
+// empty state. Expired entries are skipped, and so are other clusters when the
+// state was created with WithOnlyCluster; entries over the configured limits
 // are dropped. It returns the number of restored affiliates.
 //
 //nolint:gocognit,gocyclo,cyclop
@@ -93,11 +94,12 @@ func (s *State) ReadSnapshot(r io.Reader) (int, error) {
 		return 0, fmt.Errorf("unsupported snapshot version %d, expected %d", snap.Version, snapshotVersion)
 	}
 
-	now := s.now()
 	restored := 0
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	now := s.now()
 
 	if len(s.clusters) != 0 {
 		return 0, errors.New("snapshot can only be restored into an empty state")
@@ -105,6 +107,10 @@ func (s *State) ReadSnapshot(r io.Reader) (int, error) {
 
 	for _, sc := range snap.Clusters {
 		if s.validateID("cluster ID", sc.ID) != nil {
+			continue
+		}
+
+		if s.onlyCluster != "" && sc.ID != s.onlyCluster {
 			continue
 		}
 

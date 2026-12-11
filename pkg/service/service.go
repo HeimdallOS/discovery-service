@@ -115,7 +115,13 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger, ready func(Addrs)
 		return err
 	}
 
-	st := state.New(cfg.Limits)
+	var stateOpts []state.Option
+
+	if cfg.ClusterID != "" {
+		stateOpts = append(stateOpts, state.WithOnlyCluster(cfg.ClusterID))
+	}
+
+	st := state.New(cfg.Limits, stateOpts...)
 	m := metrics.New(st)
 
 	if cfg.SnapshotPath != "" {

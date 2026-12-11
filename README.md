@@ -51,7 +51,7 @@ The CI workflow publishes images to `ghcr.io/heimdallos/discovery-service` for e
 | `--tls-cert-file` | | PEM certificate for the gRPC listener. TLS is enabled when both this flag and `--tls-key-file` are set. The files are re-read when they change, so renewed certificates are picked up without a restart. |
 | `--tls-key-file` | | PEM private key for the gRPC listener. |
 | `--client-ip-header` | | Request header with the client address set by a trusted reverse proxy, for example `x-real-ip` or `x-forwarded-for`. For a comma-separated list, the last address is used. When empty, the server uses the address of the TCP connection. |
-| `--cluster-id` | | Accept only this cluster ID. Requests for other clusters fail with `PERMISSION_DENIED`, so a service that runs inside one cluster cannot be used by others. When empty, every cluster is accepted. |
+| `--cluster-id` | | Accept only this cluster ID. Requests for other clusters fail with `PERMISSION_DENIED`, so a service that runs inside one cluster cannot be used by others. A snapshot restored on start brings back only this cluster. When empty, every cluster is accepted. |
 | `--snapshot-path` | | File for state snapshots. When set, the state is restored from it on start. |
 | `--snapshot-interval` | `1m` | Interval between snapshots. |
 | `--gc-interval` | `1m` | Interval between removals of expired records. |
