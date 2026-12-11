@@ -176,6 +176,8 @@ type cluster struct {
 type State struct {
 	limits Limits
 	now    func() time.Time
+	// onlyCluster, when set, is the only cluster ReadSnapshot restores.
+	onlyCluster string
 
 	mu       sync.Mutex
 	clusters map[string]*cluster
@@ -187,6 +189,14 @@ type Option func(*State)
 // WithClock overrides the time source, for tests.
 func WithClock(now func() time.Time) Option {
 	return func(s *State) { s.now = now }
+}
+
+// WithOnlyCluster makes ReadSnapshot restore only the given cluster and skip
+// the others. A service restricted to one cluster uses it, so that a snapshot
+// written before the restriction neither brings back other clusters nor lets
+// them use up Limits.MaxClusters.
+func WithOnlyCluster(clusterID string) Option {
+	return func(s *State) { s.onlyCluster = clusterID }
 }
 
 // New creates an empty state.
@@ -279,11 +289,13 @@ func (s *State) Update(clusterID, affiliateID string, data []byte, endpoints [][
 		}
 	}
 
-	now := s.now()
-	expires := now.Add(ttl)
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	// The clock is read under the lock, so that the expiration checks below
+	// happen at the moment the update takes effect.
+	now := s.now()
+	expires := now.Add(ttl)
 
 	c, newCluster, err := s.getOrCreateCluster(clusterID)
 	if err != nil {
@@ -403,10 +415,12 @@ func (s *State) List(clusterID string) ([]Affiliate, error) {
 		return nil, err
 	}
 
-	now := s.now()
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	// Read the clock under the lock: an entry which expires while the call
+	// waits for the lock must not be returned.
+	now := s.now()
 
 	c, ok := s.clusters[clusterID]
 	if !ok {
@@ -468,10 +482,10 @@ func (c *cluster) broadcast(ev Event) {
 func (s *State) GC() GCResult {
 	var result GCResult
 
-	now := s.now()
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	now := s.now()
 
 	for clusterID, c := range s.clusters {
 		for id, aff := range c.affiliates {

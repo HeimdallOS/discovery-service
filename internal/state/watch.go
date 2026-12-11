@@ -74,10 +74,11 @@ func (s *State) Watch(clusterID string) (*Watcher, []Affiliate, error) {
 		return nil, nil, err
 	}
 
-	now := s.now()
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	// Read the clock under the lock, as List does.
+	now := s.now()
 
 	c, newCluster, err := s.getOrCreateCluster(clusterID)
 	if err != nil {

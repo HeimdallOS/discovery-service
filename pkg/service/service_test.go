@@ -37,6 +37,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	"github.com/HeimdallOS/discovery-service/internal/state"
 	"github.com/HeimdallOS/discovery-service/pkg/service"
 )
 
@@ -556,4 +557,36 @@ func writeSelfSignedCert(t *testing.T, dir string) (string, string, *x509.CertPo
 
 func metadataContext(ctx context.Context, kv ...string) context.Context {
 	return metadata.AppendToOutgoingContext(ctx, kv...)
+}
+
+// TestSingleClusterRestoreSkipsOtherClusters checks that a service restricted
+// to one cluster does not restore other clusters from a snapshot written
+// before the restriction, and that those entries cannot use up the cluster
+// limit (found by verification/tla/discovery-state, OwnClusterOnly).
+func TestSingleClusterRestoreSkipsOtherClusters(t *testing.T) {
+	t.Parallel()
+
+	snapshotPath := filepath.Join(t.TempDir(), "state.json")
+
+	// A snapshot written while the service served every cluster.
+	previous := state.New(state.DefaultLimits())
+	require.NoError(t, previous.Update("other", "a", []byte("x"), nil, time.Hour))
+	require.NoError(t, previous.SaveFile(snapshotPath))
+
+	addrs := startService(t, func(cfg *service.Config) {
+		cfg.ClusterID = "own"
+		cfg.SnapshotPath = snapshotPath
+		cfg.SnapshotInterval = time.Hour
+		cfg.Limits.MaxClusters = 1
+	})
+
+	conn, err := grpc.NewClient(addrs.GRPC.String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+
+	defer conn.Close() //nolint:errcheck
+
+	_, err = serverpb.NewClusterClient(conn).AffiliateUpdate(t.Context(), &serverpb.AffiliateUpdateRequest{
+		ClusterId: "own", AffiliateId: "a", AffiliateData: []byte("x"), Ttl: durationpb.New(time.Minute),
+	})
+	require.NoError(t, err, "the configured cluster must not be refused because of restored foreign clusters")
 }
