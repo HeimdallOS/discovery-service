@@ -13,7 +13,7 @@ HeimdallOS is a community fork of Talos Linux: an immutable operating system tha
 | `discovery-service` | An open service that lets nodes of one cluster find each other |
 | `heimdallos.github.io` | The website |
 | `.github` | The organization profile and these agent conventions |
-| `skills` | Procedures for agents, loaded by Claude Code as skills: design documents, config documents, controllers, integration tests, scenarios, end-to-end runs, documentation, triage and review |
+| `skills` | Procedures for agents, loaded by Claude Code as skills: design documents, config documents, controllers, integration tests, scenarios, end-to-end runs, documentation, triage, review and the Go code style |
 
 File issues in `HeimdallOS/heimdall`, whichever repository the change lands in.
 
@@ -58,11 +58,15 @@ Documentation, release notes and posts follow the style guide at https://github.
 ## Code that is pleasant to read
 
 Code is written for the next person who reads it, and review checks that before anything else.
+Go code follows the code style in `heimdall` (https://github.com/HeimdallOS/heimdall/blob/main/docs/process/code-style.md), which builds on Effective Go, Go Code Review Comments and the Google Go Style Guide. The `go-code-style` skill in the `skills` repository has the rules in short form; load it whenever you write or review Go code.
 
 - Small functions with one job and names that say what they do. A reader understands a function without scrolling.
 - Comments explain why, not what. A comment that repeats the code is deleted.
 - Errors carry context (`fmt.Errorf("reading volume %q: %w", name, err)`), never only the raw error.
 - No dead code, no commented-out code, no TODO without an issue number.
+- Context goes first and is passed on; every network, disk or process call has a deadline. A service returns errors and never panics.
+- Interfaces are small and declared by the package that uses them. A name does not repeat its package (`nodeapi.Server`, not `nodeapi.NodeAPIServer`).
+- In `heimdall`, `hack/heimdall/lint-heimdall.sh origin/main HEAD` runs the stricter linter of the `heimdall-lint` check on the files we wrote. Fix its findings in the code, not with `//nolint`.
 - Tests read as a specification: table-driven where there are several cases, with names that describe the behaviour.
 - Before a pull request is marked ready, review it as its maintainer would, with the `maintainer`, `ux` and `security` roles of agent-proof (https://github.com/tym83/agent-proof). Fix what they find or explain in the pull request why not.
 - Reviewers block on readability as they block on bugs.
