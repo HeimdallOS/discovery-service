@@ -74,6 +74,6 @@ java -XX:+UseParallelGC -cp ../../../tla2tools.jar tlc2.TLC -workers auto -deadl
 python3 verification/tla/run.py --jar tla2tools.jar --out report.json
 ```
 
-The `heimdall-verify` workflow runs the second command every week and on pull requests that change `internal/state`, `internal/server`, `pkg/service` or the specifications.
+The `heimdall-verify` workflow runs the second command on a GitHub-hosted runner every week and on pull requests that change `internal/state`, `internal/server`, `pkg/service` or the specifications.
 
 The whole set of seven configurations takes about two minutes with 8 worker threads.
