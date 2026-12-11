@@ -11,6 +11,12 @@
 #   worker-patch.yaml        the CA, the discovery service endpoints and the
 #                            KubeSpan setting
 #
+# With KEEP_ENDPOINT set, both patches also keep that endpoint, the service
+# the cluster uses now, under the name kept, and a third patch removes it:
+#
+#   drop-kept-endpoint.yaml  deletes the kept endpoint once every in-cluster
+#                            instance runs
+#
 # Usage:
 #
 #   gen-patches.sh ADDRESS...
@@ -31,6 +37,12 @@
 #   PORT     the port of the service (default: 3000)
 #   IMAGE    the container image (default: ghcr.io/heimdallos/discovery-service:main)
 #   DAYS     validity of the server certificate in days (default: 365)
+#   KEEP_ENDPOINT
+#            the endpoint that a running cluster uses now, for example
+#            https://discovery.talos.dev/ (default: none). Set it when you
+#            patch a running cluster: the static pod starts only after the
+#            node reboots, and until then the nodes need the old service to
+#            keep their KubeSpan peers. See docs/talos-in-cluster.md.
 #
 # An existing ca.crt and ca.key in OUT_DIR are reused, so running the script
 # again renews the server certificate without changing the CA that nodes trust.
@@ -46,6 +58,7 @@ OUT_DIR=${OUT_DIR:-./discovery-tls}
 PORT=${PORT:-3000}
 IMAGE=${IMAGE:-ghcr.io/heimdallos/discovery-service:main}
 DAYS=${DAYS:-365}
+KEEP_ENDPOINT=${KEEP_ENDPOINT:-}
 
 mkdir -p "$OUT_DIR"
 cd "$OUT_DIR"
@@ -142,6 +155,17 @@ name: $name
 endpoint: https://$host:$PORT/
 EOF
 	done
+	if [ -n "$KEEP_ENDPOINT" ]; then
+		cat <<EOF
+---
+# The service the cluster used before. Nodes keep registering with it until
+# the in-cluster instances run; drop-kept-endpoint.yaml removes it.
+apiVersion: v1alpha1
+kind: DiscoveryServiceConfig
+name: kept
+endpoint: $KEEP_ENDPOINT
+EOF
+	fi
 	cat <<EOF
 ---
 # The discovery service runs on KubeSpan peers. By default KubeSpan sends
@@ -234,5 +258,16 @@ pod:
 EOF
 } >controlplane-patch.yaml
 
-echo "Wrote $OUT_DIR/controlplane-patch.yaml and $OUT_DIR/worker-patch.yaml"
+if [ -n "$KEEP_ENDPOINT" ]; then
+	cat >drop-kept-endpoint.yaml <<'EOF'
+apiVersion: v1alpha1
+kind: DiscoveryServiceConfig
+name: kept
+$patch: delete
+EOF
+	echo "Wrote $OUT_DIR/controlplane-patch.yaml, $OUT_DIR/worker-patch.yaml and $OUT_DIR/drop-kept-endpoint.yaml"
+else
+	rm -f drop-kept-endpoint.yaml
+	echo "Wrote $OUT_DIR/controlplane-patch.yaml and $OUT_DIR/worker-patch.yaml"
+fi
 echo "Keep $OUT_DIR/ca.key private: it signs the certificates that every node trusts."
