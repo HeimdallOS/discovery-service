@@ -51,6 +51,7 @@ The CI workflow publishes images to `ghcr.io/heimdallos/discovery-service` for e
 | `--tls-cert-file` | | PEM certificate for the gRPC listener. TLS is enabled when both this flag and `--tls-key-file` are set. The files are re-read when they change, so renewed certificates are picked up without a restart. |
 | `--tls-key-file` | | PEM private key for the gRPC listener. |
 | `--client-ip-header` | | Request header with the client address set by a trusted reverse proxy, for example `x-real-ip` or `x-forwarded-for`. For a comma-separated list, the last address is used. When empty, the server uses the address of the TCP connection. |
+| `--cluster-id` | | Accept only this cluster ID. Requests for other clusters fail with `PERMISSION_DENIED`, so a service that runs inside one cluster cannot be used by others. When empty, every cluster is accepted. |
 | `--snapshot-path` | | File for state snapshots. When set, the state is restored from it on start. |
 | `--snapshot-interval` | `1m` | Interval between snapshots. |
 | `--gc-interval` | `1m` | Interval between removals of expired records. |
@@ -151,7 +152,22 @@ go vet ./...
 go test -race ./...
 ```
 
-The integration tests in `internal/app` start the server on random local ports and drive it with the real `discovery-client` library: two nodes in one cluster discover each other, deletion and expiry propagate, TLS works, and a restarted server restores its state from the snapshot.
+The integration tests in `pkg/service` start the server on random local ports and drive it with the real `discovery-client` library: two nodes in one cluster discover each other, deletion and expiry propagate, TLS works, and a restarted server restores its state from the snapshot.
+
+## Use as a Go library
+
+The `pkg/service` package runs the whole service from Go code, which is how HeimdallOS embeds it in its control plane nodes:
+
+```go
+cfg := service.DefaultConfig()
+cfg.ClusterID = clusterID
+cfg.TLSCertFile, cfg.TLSKeyFile = "/run/discovery/tls.crt", "/run/discovery/tls.key"
+cfg.SnapshotPath = "/var/lib/discovery/state.binpb"
+
+err := service.Run(ctx, cfg, slog.Default(), nil)
+```
+
+`service.Run` blocks until the context is canceled, then writes a final snapshot and returns.
 
 ## License
 

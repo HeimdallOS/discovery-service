@@ -32,6 +32,10 @@ type Options struct {
 	Metrics *metrics.Metrics
 	// Logger is optional.
 	Logger *slog.Logger
+	// ClusterID, when set, is the only cluster the server accepts. Requests for
+	// any other cluster fail with codes.PermissionDenied, so a service that runs
+	// inside one cluster cannot be used as a discovery service by others.
+	ClusterID string
 }
 
 // Server implements serverpb.ClusterServer on top of state.State.
@@ -57,6 +61,13 @@ func New(st *state.State, shutdown <-chan struct{}, opts Options) *Server {
 
 // Hello returns the client address as seen by the server. It never redirects.
 func (s *Server) Hello(ctx context.Context, req *serverpb.HelloRequest) (*serverpb.HelloResponse, error) {
+	// Hello only reports the client address, so a request without a cluster ID passes.
+	if req.GetClusterId() != "" {
+		if err := s.checkCluster(req.GetClusterId()); err != nil {
+			return nil, err
+		}
+	}
+
 	if s.opts.Metrics != nil {
 		s.opts.Metrics.ObserveHello(req.GetClientVersion())
 	}
@@ -72,6 +83,10 @@ func (s *Server) Hello(ctx context.Context, req *serverpb.HelloRequest) (*server
 
 // AffiliateUpdate creates or updates an affiliate.
 func (s *Server) AffiliateUpdate(_ context.Context, req *serverpb.AffiliateUpdateRequest) (*serverpb.AffiliateUpdateResponse, error) {
+	if err := s.checkCluster(req.GetClusterId()); err != nil {
+		return nil, err
+	}
+
 	if req.GetTtl() == nil {
 		return nil, status.Error(codes.InvalidArgument, "ttl is required")
 	}
@@ -90,6 +105,10 @@ func (s *Server) AffiliateUpdate(_ context.Context, req *serverpb.AffiliateUpdat
 
 // AffiliateDelete removes an affiliate.
 func (s *Server) AffiliateDelete(_ context.Context, req *serverpb.AffiliateDeleteRequest) (*serverpb.AffiliateDeleteResponse, error) {
+	if err := s.checkCluster(req.GetClusterId()); err != nil {
+		return nil, err
+	}
+
 	if err := s.state.Delete(req.GetClusterId(), req.GetAffiliateId()); err != nil {
 		return nil, s.toStatus(err)
 	}
@@ -99,6 +118,10 @@ func (s *Server) AffiliateDelete(_ context.Context, req *serverpb.AffiliateDelet
 
 // List returns the affiliates of a cluster.
 func (s *Server) List(_ context.Context, req *serverpb.ListRequest) (*serverpb.ListResponse, error) {
+	if err := s.checkCluster(req.GetClusterId()); err != nil {
+		return nil, err
+	}
+
 	affiliates, err := s.state.List(req.GetClusterId())
 	if err != nil {
 		return nil, s.toStatus(err)
@@ -109,6 +132,10 @@ func (s *Server) List(_ context.Context, req *serverpb.ListRequest) (*serverpb.L
 
 // Watch sends a snapshot of the cluster, then every change as it happens.
 func (s *Server) Watch(req *serverpb.WatchRequest, stream serverpb.Cluster_WatchServer) error {
+	if err := s.checkCluster(req.GetClusterId()); err != nil {
+		return err
+	}
+
 	watcher, snapshot, err := s.state.Watch(req.GetClusterId())
 	if err != nil {
 		return s.toStatus(err)
@@ -147,6 +174,20 @@ func (s *Server) Watch(req *serverpb.WatchRequest, stream serverpb.Cluster_Watch
 			}
 		}
 	}
+}
+
+// checkCluster rejects requests for a cluster other than the one the server is
+// restricted to.
+func (s *Server) checkCluster(clusterID string) error {
+	if s.opts.ClusterID == "" || clusterID == s.opts.ClusterID {
+		return nil
+	}
+
+	if clusterID == "" {
+		return status.Error(codes.PermissionDenied, "this discovery service serves a single cluster; the request names no cluster")
+	}
+
+	return status.Errorf(codes.PermissionDenied, "this discovery service serves a single cluster, not cluster %q", clusterID)
 }
 
 func (s *Server) toStatus(err error) error {

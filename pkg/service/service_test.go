@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The HeimdallOS Authors.
 
-package app_test
+package service_test
 
 import (
 	"context"
@@ -37,14 +37,14 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/HeimdallOS/discovery-service/internal/app"
+	"github.com/HeimdallOS/discovery-service/pkg/service"
 )
 
 // startService runs the service on random local ports and stops it when the test ends.
-func startService(t *testing.T, mutate func(*app.Config)) app.Addrs {
+func startService(t *testing.T, mutate func(*service.Config)) service.Addrs {
 	t.Helper()
 
-	cfg := app.DefaultConfig()
+	cfg := service.DefaultConfig()
 	cfg.ListenAddr = "127.0.0.1:0"
 	cfg.HTTPAddr = "127.0.0.1:0"
 	cfg.GCInterval = 100 * time.Millisecond
@@ -55,16 +55,16 @@ func startService(t *testing.T, mutate func(*app.Config)) app.Addrs {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	readyCh := make(chan app.Addrs, 1)
+	readyCh := make(chan service.Addrs, 1)
 	errCh := make(chan error, 1)
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	go func() {
-		errCh <- app.Run(ctx, cfg, logger, func(a app.Addrs) { readyCh <- a })
+		errCh <- service.Run(ctx, cfg, logger, func(a service.Addrs) { readyCh <- a })
 	}()
 
-	var addrs app.Addrs
+	var addrs service.Addrs
 
 	select {
 	case addrs = <-readyCh:
@@ -263,7 +263,7 @@ func TestExpiryPropagates(t *testing.T) {
 func TestRawProtocol(t *testing.T) {
 	t.Parallel()
 
-	addrs := startService(t, func(cfg *app.Config) {
+	addrs := startService(t, func(cfg *service.Config) {
 		cfg.Limits.MaxAffiliatesPerCluster = 1
 	})
 
@@ -335,10 +335,65 @@ func TestRawProtocol(t *testing.T) {
 	assert.Contains(t, body, "discovery_watchers 1")
 }
 
+func TestSingleCluster(t *testing.T) {
+	t.Parallel()
+
+	addrs := startService(t, func(cfg *service.Config) { cfg.ClusterID = "own" })
+
+	conn, err := grpc.NewClient(addrs.GRPC.String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+
+	defer conn.Close() //nolint:errcheck
+
+	ctx := t.Context()
+	cl := serverpb.NewClusterClient(conn)
+
+	// Requests for the own cluster work.
+	_, err = cl.Hello(ctx, &serverpb.HelloRequest{ClusterId: "own"})
+	require.NoError(t, err)
+
+	_, err = cl.Hello(ctx, &serverpb.HelloRequest{})
+	require.NoError(t, err, "Hello without a cluster ID only reports the client address")
+
+	_, err = cl.AffiliateUpdate(ctx, &serverpb.AffiliateUpdateRequest{
+		ClusterId: "own", AffiliateId: "a", AffiliateData: []byte("x"), Ttl: durationpb.New(time.Minute),
+	})
+	require.NoError(t, err)
+
+	list, err := cl.List(ctx, &serverpb.ListRequest{ClusterId: "own"})
+	require.NoError(t, err)
+	assert.Len(t, list.Affiliates, 1)
+
+	// Every request for another cluster is refused.
+	_, err = cl.Hello(ctx, &serverpb.HelloRequest{ClusterId: "other"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+
+	_, err = cl.AffiliateUpdate(ctx, &serverpb.AffiliateUpdateRequest{
+		ClusterId: "other", AffiliateId: "a", AffiliateData: []byte("x"), Ttl: durationpb.New(time.Minute),
+	})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Contains(t, status.Convert(err).Message(), `not cluster "other"`)
+
+	_, err = cl.AffiliateDelete(ctx, &serverpb.AffiliateDeleteRequest{ClusterId: "other", AffiliateId: "a"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+
+	_, err = cl.List(ctx, &serverpb.ListRequest{ClusterId: "other"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+
+	_, err = cl.List(ctx, &serverpb.ListRequest{})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+
+	watch, err := cl.Watch(ctx, &serverpb.WatchRequest{ClusterId: "other"})
+	require.NoError(t, err)
+
+	_, err = watch.Recv()
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+}
+
 func TestClientIPHeader(t *testing.T) {
 	t.Parallel()
 
-	addrs := startService(t, func(cfg *app.Config) { cfg.ClientIPHeader = "X-Forwarded-For" })
+	addrs := startService(t, func(cfg *service.Config) { cfg.ClientIPHeader = "X-Forwarded-For" })
 
 	conn, err := grpc.NewClient(addrs.GRPC.String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
@@ -369,7 +424,7 @@ func TestTLSAndSnapshotRestore(t *testing.T) {
 	clusterID := "cluster-" + t.Name()
 	key := newCipherKey(t)
 
-	configure := func(cfg *app.Config) {
+	configure := func(cfg *service.Config) {
 		cfg.TLSCertFile = certFile
 		cfg.TLSKeyFile = keyFile
 		cfg.SnapshotPath = snapshotPath
@@ -384,16 +439,16 @@ func TestTLSAndSnapshotRestore(t *testing.T) {
 	{
 		ctx, cancel := context.WithCancel(context.Background())
 
-		cfg := app.DefaultConfig()
+		cfg := service.DefaultConfig()
 		cfg.ListenAddr = "127.0.0.1:0"
 		cfg.HTTPAddr = ""
 		configure(&cfg)
 
-		readyCh := make(chan app.Addrs, 1)
+		readyCh := make(chan service.Addrs, 1)
 		errCh := make(chan error, 1)
 
 		go func() {
-			errCh <- app.Run(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), func(a app.Addrs) { readyCh <- a })
+			errCh <- service.Run(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), func(a service.Addrs) { readyCh <- a })
 		}()
 
 		addrs := <-readyCh

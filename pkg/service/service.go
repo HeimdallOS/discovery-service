@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The HeimdallOS Authors.
 
-// Package app wires the state, the gRPC server, the HTTP endpoint for metrics
+// Package service wires the state, the gRPC server, the HTTP endpoint for metrics
 // and health checks, garbage collection and snapshots into one runnable service.
-package app
+package service
 
 import (
 	"context"
@@ -42,6 +42,11 @@ type Config struct {
 	// ClientIPHeader is the header set by a trusted proxy with the client address.
 	ClientIPHeader string
 
+	// ClusterID, when set, restricts the service to this one cluster: requests
+	// for other cluster IDs fail with PERMISSION_DENIED. A service that runs on
+	// the control plane of a cluster sets it to the ID of that cluster.
+	ClusterID string
+
 	// SnapshotPath enables periodic snapshots to this file and restore on start.
 	SnapshotPath     string
 	SnapshotInterval time.Duration
@@ -53,7 +58,15 @@ type Config struct {
 	// ShutdownTimeout bounds the graceful stop of the gRPC server.
 	ShutdownTimeout time.Duration
 
-	Limits state.Limits
+	Limits Limits
+}
+
+// Limits bound what clients can make the service store.
+type Limits = state.Limits
+
+// DefaultLimits returns the limits used by the command-line flags.
+func DefaultLimits() Limits {
+	return state.DefaultLimits()
 }
 
 // DefaultConfig returns the defaults used by the command-line flags.
@@ -65,7 +78,7 @@ func DefaultConfig() Config {
 		GCInterval:       time.Minute,
 		MaxRecvMsgSize:   256 * 1024,
 		ShutdownTimeout:  10 * time.Second,
-		Limits:           state.DefaultLimits(),
+		Limits:           DefaultLimits(),
 	}
 }
 
@@ -152,6 +165,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger, ready func(Addrs)
 	grpcServer := grpc.NewServer(grpcOpts...)
 	serverpb.RegisterClusterServer(grpcServer, server.New(st, shutdown, server.Options{
 		ClientIPHeader: cfg.ClientIPHeader,
+		ClusterID:      cfg.ClusterID,
 		Metrics:        m,
 		Logger:         logger,
 	}))
@@ -208,7 +222,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger, ready func(Addrs)
 
 	go func() { grpcErr <- grpcServer.Serve(grpcListener) }()
 
-	logger.Info("discovery service started", "grpc", addrs.GRPC.String(), "http", cfg.HTTPAddr, "tls", cfg.TLSCertFile != "")
+	logger.Info("discovery service started", "grpc", addrs.GRPC.String(), "http", cfg.HTTPAddr, "tls", cfg.TLSCertFile != "", "single_cluster", cfg.ClusterID != "")
 
 	if ready != nil {
 		ready(addrs)

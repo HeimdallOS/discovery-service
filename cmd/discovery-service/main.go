@@ -14,7 +14,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/HeimdallOS/discovery-service/internal/app"
+	"github.com/HeimdallOS/discovery-service/pkg/service"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -28,7 +28,7 @@ func main() {
 }
 
 func run() error {
-	cfg := app.DefaultConfig()
+	cfg := service.DefaultConfig()
 
 	fs := flag.NewFlagSet("discovery-service", flag.ContinueOnError)
 
@@ -38,6 +38,7 @@ func run() error {
 	fs.StringVar(&cfg.TLSKeyFile, "tls-key-file", "", "PEM private key for the gRPC listener")
 	fs.StringVar(&cfg.ClientIPHeader, "client-ip-header", "",
 		"request header with the client address set by a trusted reverse proxy, for example x-real-ip (empty uses the TCP peer address)")
+	fs.StringVar(&cfg.ClusterID, "cluster-id", "", "accept only this cluster ID and reject requests for others (empty accepts every cluster)")
 	fs.StringVar(&cfg.SnapshotPath, "snapshot-path", "", "file to save the state to periodically and restore it from on start (empty disables snapshots)")
 	fs.DurationVar(&cfg.SnapshotInterval, "snapshot-interval", cfg.SnapshotInterval, "interval between state snapshots")
 	fs.DurationVar(&cfg.GCInterval, "gc-interval", cfg.GCInterval, "interval between removals of expired affiliates and endpoints")
@@ -78,5 +79,5 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	return app.Run(ctx, cfg, logger, nil)
+	return service.Run(ctx, cfg, logger, nil)
 }
