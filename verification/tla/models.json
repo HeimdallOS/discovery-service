@@ -1,0 +1,51 @@
+{
+  "repository": "HeimdallOS/discovery-service",
+  "models": [
+    {
+      "target": "discovery-state",
+      "spec": "discovery-state/DiscoveryState.tla",
+      "config": "discovery-state/MC.cfg",
+      "expect": "hold"
+    },
+    {
+      "target": "discovery-state",
+      "spec": "discovery-state/DiscoveryState.tla",
+      "config": "discovery-state/MC_crash.cfg",
+      "expect": "hold"
+    },
+    {
+      "target": "discovery-state",
+      "spec": "discovery-state/DiscoveryState.tla",
+      "config": "discovery-state/MC_merge.cfg",
+      "expect": "hold"
+    },
+    {
+      "target": "discovery-state",
+      "spec": "discovery-state/DiscoveryState.tla",
+      "config": "discovery-state/MC_hunt_stale_clock.cfg",
+      "expect": "violation",
+      "invariant": "NoExpiredServed"
+    },
+    {
+      "target": "discovery-state",
+      "spec": "discovery-state/DiscoveryState.tla",
+      "config": "discovery-state/MC_hunt_restore_foreign.cfg",
+      "expect": "violation",
+      "invariant": "OwnClusterOnly"
+    },
+    {
+      "target": "discovery-state",
+      "spec": "discovery-state/DiscoveryState.tla",
+      "config": "discovery-state/MC_hunt_own_cluster_refused.cfg",
+      "expect": "violation",
+      "invariant": "OwnClusterAvailable"
+    },
+    {
+      "target": "discovery-state",
+      "spec": "discovery-state/DiscoveryState.tla",
+      "config": "discovery-state/MC_hunt_crash_resurrection.cfg",
+      "expect": "violation",
+      "invariant": "NoResurrection"
+    }
+  ]
+}
