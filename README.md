@@ -93,6 +93,10 @@ Nodes connect to the gRPC port, so it must be reachable from them. There are two
 
 Plain gRPC without TLS also works and is acceptable inside a trusted network: node records are encrypted end to end in any case, but TLS also protects the cluster ID and the metadata of the connection.
 
+## Running inside a Talos cluster
+
+The service can also run in the cluster that uses it, as a static pod on every control plane node, so the cluster needs no outside service to discover its members. [docs/talos-in-cluster.md](docs/talos-in-cluster.md) describes the machine configuration patches, the script that generates them and a test on a three-node control plane with KubeSpan.
+
 ## Pointing nodes at the service
 
 Set the discovery service endpoint in the machine configuration of every node. The cluster ID and secret in `cluster.id` and `cluster.secret` stay as they are: all nodes of a cluster must share them.
