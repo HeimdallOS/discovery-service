@@ -56,6 +56,19 @@ def invariants_of(cfg_path):
     return names
 
 
+def description_of(cfg_path):
+    """The first comment of a configuration that is not the licence header."""
+    with open(cfg_path, encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line.startswith("\\*"):
+                break
+            text = line[2:].strip()
+            if text and not text.startswith(("SPDX-License-Identifier", "Copyright")):
+                return text
+    return ""
+
+
 def number(pattern, text):
     # progress lines repeat the counters; the last match is the final one
     found = re.findall(pattern, text)
@@ -95,7 +108,7 @@ def run_model(jar, model, workers):
         "target": model["target"],
         "spec": model["spec"],
         "config": model["config"],
-        "description": model.get("description", ""),
+        "description": model.get("description") or description_of(cfg),
         "invariants": invariants_of(cfg),
         "expect": expected,
         "expectedInvariant": model.get("invariant"),
