@@ -63,7 +63,38 @@ $ sudo talosctl cluster create dev --name disco --controlplanes 3 --workers 1 --
 
 The registry mirror served a locally built image of this repository; on a real cluster the nodes pull `ghcr.io/heimdallos/discovery-service:main`.
 
-On a running cluster, apply the patches with `talosctl patch mc`. Talos writes `machine.files` during boot, so control plane nodes need a reboot before the pod finds its certificate.
+## Switch a running cluster
+
+On a running cluster the order of the steps matters. `talosctl patch mc` changes the discovery endpoints at once, but Talos writes `machine.files` only during boot, so the static pod cannot start before its node reboots. If the patches replace the old endpoint right away, the patched nodes talk only to discovery services that are not running yet. They lose every other affiliate and, with it, every KubeSpan peer, while the unpatched nodes still route traffic to them through the tunnels. In the test that found this ([HeimdallOS/heimdall#54](https://github.com/HeimdallOS/heimdall/issues/54)), requests between patched and unpatched nodes timed out, and `talosctl reboot` could no longer reach the first control plane node.
+
+Keep the old service until the new instances answer. Set `KEEP_ENDPOINT` to the endpoint that the cluster uses now; the script then adds it to both patches under the name `kept` and writes a third patch that removes it:
+
+```console
+$ OUT_DIR=discovery-tls KEEP_ENDPOINT=https://discovery.talos.dev/ recipe/gen-patches.sh 10.5.0.2 10.5.0.3 10.5.0.4
+Creating a new CA in discovery-tls/ca.crt
+Issuing a server certificate for IP:10.5.0.2,IP:10.5.0.3,IP:10.5.0.4
+Certificate request self-signature ok
+subject=CN=discovery-service
+Wrote discovery-tls/controlplane-patch.yaml, discovery-tls/worker-patch.yaml and discovery-tls/drop-kept-endpoint.yaml
+Keep discovery-tls/ca.key private: it signs the certificates that every node trusts.
+$ cat discovery-tls/drop-kept-endpoint.yaml
+apiVersion: v1alpha1
+kind: DiscoveryServiceConfig
+name: kept
+$patch: delete
+```
+
+Then switch in three steps, so that no node is ever left without a discovery service that answers:
+
+1. Apply the control plane patch to the control plane nodes and the worker patch to the workers with `talosctl patch mc`. The nodes keep registering with the old service and also try the new endpoints, which do not answer yet.
+2. Reboot the control plane nodes one at a time, and wait until each one is back before you reboot the next. After its reboot the static pod on the node starts with its certificate.
+3. When every instance runs and holds the records of all nodes (`discovery_affiliates` in the metrics on port 2122 equals the number of nodes), apply `drop-kept-endpoint.yaml` to every node.
+
+The [migration guide on the HeimdallOS website](https://heimdallos.github.io/docs/how-to/move-from-talos/#switch-discovery-to-the-cluster-itself) shows this order on a cluster of three control plane nodes and one worker with KubeSpan, with the output of every step. A client sent a request to a service in that cluster every second during the switch, and none of them failed.
+
+### `machine.files` in Talos v1.15
+
+Talos v1.15 prints `WARNING: .machine.files is deprecated; use dedicated configuration documents instead` for the control plane patch, because the patch writes the certificate and key with `machine.files`. The field still works in v1.15. Its replacement in v1.15 is the `InlineDataVolumeConfig` document, which keeps files in memory and updates them without a reboot; such a volume is mounted by containers declared with `ContainerConfig`, a document that Talos v1.14 does not have. The recipe keeps `machine.files` while it supports Talos v1.14. A HeimdallOS cluster needs neither the files nor the static pod, because HeimdallOS runs the discovery service on its control plane nodes by itself ([HeimdallOS/heimdall#25](https://github.com/HeimdallOS/heimdall/issues/25)).
 
 ## Check that nodes use the in-cluster service
 
