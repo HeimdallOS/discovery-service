@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, heimdall, kvm]
     steps:
       - uses: actions/checkout@v4
 
@@ -35,7 +35,7 @@ jobs:
         run: CGO_ENABLED=0 go build -trimpath -o discovery-service ./cmd/discovery-service
 
   lint:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, heimdall, kvm]
     steps:
       - uses: actions/checkout@v4
 
@@ -48,7 +48,7 @@ jobs:
           version: v2.16.0
 
   image:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, heimdall, kvm]
     needs: [test, lint]
     permissions:
       contents: read
