@@ -223,6 +223,100 @@ func TestLimits(t *testing.T) {
 	w.Stop()
 }
 
+func TestTotalBytesLimit(t *testing.T) {
+	t.Parallel()
+
+	// An affiliate costs 128 bytes + its ID + its data, and 64 bytes + its size per endpoint.
+	limits := state.DefaultLimits()
+	limits.MaxTotalBytes = 332
+
+	st, clock := newState(t, limits)
+
+	expectLimit := func(err error) {
+		t.Helper()
+
+		require.Error(t, err)
+		assert.Equal(t, state.LimitTotalBytes, state.LimitOf(err), err.Error())
+	}
+
+	// affiliates of every cluster count against one budget: 199 + 133 bytes
+	require.NoError(t, st.Update("c1", "a", []byte("1234"), [][]byte{[]byte("e1")}, time.Minute))
+	require.NoError(t, st.Update("c2", "a", []byte("1234"), nil, time.Minute))
+	expectLimit(st.Update("c3", "a", []byte("123"), nil, time.Minute))
+	expectLimit(st.Update("c1", "a", nil, [][]byte{[]byte("e2"), []byte("e3")}, time.Minute))
+
+	// a rejected update is not applied, and replacing data with data of the same size fits
+	require.NoError(t, st.Update("c1", "a", []byte("abcd"), nil, time.Minute))
+	list, err := st.List("c1")
+	require.NoError(t, err)
+	assert.Equal(t, [][]byte{[]byte("e1")}, list[0].Endpoints)
+
+	// deleting frees the budget
+	require.NoError(t, st.Delete("c2", "a"))
+	require.NoError(t, st.Update("c3", "a", []byte("1234"), nil, time.Minute))
+
+	// expiry frees the budget
+	clock.Advance(2 * time.Minute)
+	st.GC()
+	require.NoError(t, st.Update("c4", "a", bytes.Repeat([]byte("x"), 203), nil, time.Minute))
+	expectLimit(st.Update("c4", "b", []byte("1"), nil, time.Minute))
+
+	// records without payload still cost their overhead
+	require.NoError(t, st.Delete("c4", "a"))
+
+	for _, id := range []string{"a", "b"} {
+		require.NoError(t, st.Update("c4", id, []byte{}, nil, time.Minute))
+	}
+
+	expectLimit(st.Update("c4", "c", []byte{}, nil, time.Minute))
+	require.NoError(t, st.Delete("c4", "b"))
+	require.NoError(t, st.Delete("c4", "a"))
+	require.NoError(t, st.Update("c4", "a", bytes.Repeat([]byte("x"), 203), nil, time.Minute))
+
+	// a snapshot restores only what fits into the budget
+	var buf bytes.Buffer
+	require.NoError(t, st.WriteSnapshot(&buf))
+
+	limits.MaxTotalBytes = 200
+	small := state.New(limits, state.WithClock(clock.Now))
+
+	n, err := small.ReadSnapshot(&buf)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+}
+
+func TestWatchersLimit(t *testing.T) {
+	t.Parallel()
+
+	limits := state.DefaultLimits()
+	limits.MaxWatchers = 2
+
+	st, _ := newState(t, limits)
+
+	w1, _, err := st.Watch("c1")
+	require.NoError(t, err)
+
+	w2, _, err := st.Watch("c2")
+	require.NoError(t, err)
+
+	_, _, err = st.Watch("c3")
+	require.Error(t, err)
+	assert.Equal(t, state.LimitTotalWatchers, state.LimitOf(err), err.Error())
+
+	// stopping a watcher, also twice, frees exactly one slot
+	w1.Stop()
+	w1.Stop()
+
+	w3, _, err := st.Watch("c3")
+	require.NoError(t, err)
+
+	_, _, err = st.Watch("c4")
+	require.Error(t, err)
+
+	w2.Stop()
+	w3.Stop()
+}
+
 func TestTTLCap(t *testing.T) {
 	t.Parallel()
 

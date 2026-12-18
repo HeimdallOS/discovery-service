@@ -37,6 +37,12 @@ type Limits struct {
 	MaxTTL time.Duration
 	// WatchBuffer is the number of events buffered per watcher before it is disconnected as too slow.
 	WatchBuffer int
+	// MaxTotalBytes is the maximum size of all stored affiliates together, as
+	// counted by storedSize. The per-cluster limits alone allow far more than
+	// one process can hold, so this is what bounds the stored state.
+	MaxTotalBytes int
+	// MaxWatchers is the maximum number of watch streams across all clusters.
+	MaxWatchers int
 }
 
 // DefaultLimits returns limits suitable for a small to medium installation.
@@ -51,6 +57,10 @@ func DefaultLimits() Limits {
 		MaxIDLength:              256,
 		MaxTTL:                   time.Hour,
 		WatchBuffer:              256,
+		// Leaves room in the 512 MiB memory limit of the example deployment
+		// for watch buffers and a snapshot being written.
+		MaxTotalBytes: 64 * 1024 * 1024,
+		MaxWatchers:   4096,
 	}
 }
 
@@ -89,6 +99,8 @@ const (
 	LimitAffiliates    = "affiliates_per_cluster"
 	LimitEndpoints     = "endpoints_per_affiliate"
 	LimitWatchers      = "watchers_per_cluster"
+	LimitTotalWatchers = "watchers"
+	LimitTotalBytes    = "total_bytes"
 	LimitDataSize      = "affiliate_data_size"
 	LimitEndpointSize  = "endpoint_size"
 	LimitIDLength      = "id_length"
@@ -151,6 +163,24 @@ type affiliate struct {
 
 func (a *affiliate) hasData() bool { return !a.dataExpires.IsZero() }
 
+// Approximate memory used by an affiliate and an endpoint besides their
+// payload: map entry, structs, slice headers and expiration times. Counting
+// them keeps many empty or tiny records from passing Limits.MaxTotalBytes.
+const (
+	affiliateOverhead = 128
+	endpointOverhead  = 64
+)
+
+// storedSize is what an affiliate counts against Limits.MaxTotalBytes.
+func storedSize(id string, data []byte, endpoints []endpoint) int {
+	size := affiliateOverhead + len(id) + len(data)
+	for _, ep := range endpoints {
+		size += endpointOverhead + len(ep.data)
+	}
+
+	return size
+}
+
 func (a *affiliate) view(id string) Affiliate {
 	view := Affiliate{ID: id, Data: a.data}
 
@@ -181,6 +211,10 @@ type State struct {
 
 	mu       sync.Mutex
 	clusters map[string]*cluster
+	// totalBytes is the sum of affiliate sizes, and watchers the number of
+	// registered watchers, in all clusters.
+	totalBytes int
+	watchers   int
 }
 
 // Option configures a State.
@@ -362,7 +396,20 @@ func (s *State) Update(clusterID, affiliateID string, data []byte, endpoints [][
 		newDataExpires = expires
 	}
 
+	oldSize, newSize := 0, storedSize(affiliateID, newData, merged)
+	if exists {
+		oldSize = storedSize(affiliateID, aff.data, aff.endpoints)
+	}
+
+	// An update that does not grow the affiliate is always accepted, so that
+	// clients can refresh their data after the limit was lowered.
+	if s.limits.MaxTotalBytes > 0 && newSize > oldSize && s.totalBytes-oldSize+newSize > s.limits.MaxTotalBytes {
+		return limitf(LimitTotalBytes, "the service already stores %d bytes of affiliate data, the limit is %d bytes", s.totalBytes, s.limits.MaxTotalBytes)
+	}
+
 	// Everything is validated, apply.
+	s.totalBytes += newSize - oldSize
+
 	if newCluster {
 		s.clusters[clusterID] = c
 	}
@@ -395,10 +442,12 @@ func (s *State) Delete(clusterID, affiliateID string) error {
 		return nil
 	}
 
-	if _, ok = c.affiliates[affiliateID]; !ok {
+	aff, ok := c.affiliates[affiliateID]
+	if !ok {
 		return nil
 	}
 
+	s.totalBytes -= storedSize(affiliateID, aff.data, aff.endpoints)
 	delete(c.affiliates, affiliateID)
 	c.broadcast(Event{Affiliate: Affiliate{ID: affiliateID}, Deleted: true})
 
@@ -490,6 +539,7 @@ func (s *State) GC() GCResult {
 	for clusterID, c := range s.clusters {
 		for id, aff := range c.affiliates {
 			changed := false
+			sizeBefore := storedSize(id, aff.data, aff.endpoints)
 
 			if aff.hasData() && !aff.dataExpires.After(now) {
 				aff.data, aff.dataExpires = nil, time.Time{}
@@ -513,11 +563,13 @@ func (s *State) GC() GCResult {
 
 			switch {
 			case !aff.hasData() && len(aff.endpoints) == 0:
+				s.totalBytes -= sizeBefore
 				delete(c.affiliates, id)
 				result.Affiliates++
 
 				c.broadcast(Event{Affiliate: Affiliate{ID: id}, Deleted: true})
 			case changed:
+				s.totalBytes -= sizeBefore - storedSize(id, aff.data, aff.endpoints)
 				c.broadcast(Event{Affiliate: aff.view(id)})
 			}
 		}

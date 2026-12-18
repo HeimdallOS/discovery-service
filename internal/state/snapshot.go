@@ -161,6 +161,12 @@ func (s *State) ReadSnapshot(r io.Reader) (int, error) {
 				continue
 			}
 
+			size := storedSize(sa.ID, aff.data, aff.endpoints)
+			if s.limits.MaxTotalBytes > 0 && s.totalBytes+size > s.limits.MaxTotalBytes {
+				continue
+			}
+
+			s.totalBytes += size
 			c.affiliates[sa.ID] = aff
 			restored++
 		}
