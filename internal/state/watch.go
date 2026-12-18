@@ -52,6 +52,7 @@ func (w *Watcher) closeLocked() {
 
 	w.closed = true
 	close(w.events)
+	w.state.watchers--
 
 	if c, ok := w.state.clusters[w.clusterID]; ok {
 		delete(c.watchers, w)
@@ -89,6 +90,10 @@ func (s *State) Watch(clusterID string) (*Watcher, []Affiliate, error) {
 		return nil, nil, limitf(LimitWatchers, "cluster already has %d watchers, the limit is %d", len(c.watchers), s.limits.MaxWatchersPerCluster)
 	}
 
+	if s.limits.MaxWatchers > 0 && s.watchers >= s.limits.MaxWatchers {
+		return nil, nil, limitf(LimitTotalWatchers, "the service already has %d watchers, the limit is %d", s.watchers, s.limits.MaxWatchers)
+	}
+
 	if newCluster {
 		s.clusters[clusterID] = c
 	}
@@ -100,6 +105,7 @@ func (s *State) Watch(clusterID string) (*Watcher, []Affiliate, error) {
 	}
 
 	c.watchers[w] = struct{}{}
+	s.watchers++
 
 	return w, c.snapshot(now), nil
 }

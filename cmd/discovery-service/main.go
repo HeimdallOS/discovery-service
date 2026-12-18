@@ -49,6 +49,8 @@ func run() error {
 	fs.IntVar(&cfg.Limits.MaxEndpointsPerAffiliate, "max-endpoints-per-affiliate", cfg.Limits.MaxEndpointsPerAffiliate, "maximum number of endpoints stored for one affiliate")
 	fs.IntVar(&cfg.Limits.MaxWatchersPerCluster, "max-watchers-per-cluster", cfg.Limits.MaxWatchersPerCluster, "maximum number of open watch streams for one cluster")
 	fs.IntVar(&cfg.Limits.MaxAffiliateDataSize, "max-affiliate-data-size", cfg.Limits.MaxAffiliateDataSize, "maximum size of encrypted affiliate data in bytes")
+	fs.IntVar(&cfg.Limits.MaxTotalBytes, "max-total-bytes", cfg.Limits.MaxTotalBytes, "maximum size of all stored affiliate data and endpoints together in bytes")
+	fs.IntVar(&cfg.Limits.MaxWatchers, "max-watchers", cfg.Limits.MaxWatchers, "maximum number of open watch streams across all clusters")
 	fs.DurationVar(&cfg.Limits.MaxTTL, "max-ttl", cfg.Limits.MaxTTL, "upper bound for the TTL requested by clients")
 
 	logLevel := fs.String("log-level", "info", "log level: debug, info, warn or error")

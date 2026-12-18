@@ -22,7 +22,7 @@ Nodes encrypt their records with a key derived from the cluster secret before se
 
 The state is kept in memory. A background task removes expired records every minute. With `--snapshot-path`, the server writes the state to a file every minute and on shutdown, and restores it on start, so a restart does not make nodes lose sight of each other while they wait for the next refresh.
 
-Limits protect the server from misbehaving clients: the number of clusters, nodes per cluster, endpoints per node, watch streams per cluster, and the size of node records. A request that would exceed a limit fails with the gRPC code `RESOURCE_EXHAUSTED` and a message that names the limit, for example `cluster already has 1024 affiliates, the limit is 1024`. Malformed requests fail with `INVALID_ARGUMENT`.
+Limits protect the server from misbehaving clients: the number of clusters, nodes per cluster, endpoints per node, watch streams per cluster and in total, the size of node records, and the total size of all stored records. A request that would exceed a limit fails with the gRPC code `RESOURCE_EXHAUSTED` and a message that names the limit, for example `cluster already has 1024 affiliates, the limit is 1024`. Malformed requests fail with `INVALID_ARGUMENT`.
 
 ## Running
 
@@ -61,6 +61,8 @@ The CI workflow publishes images to `ghcr.io/heimdallos/discovery-service` for e
 | `--max-endpoints-per-affiliate` | `64` | Maximum number of endpoints stored for one node. |
 | `--max-watchers-per-cluster` | `1024` | Maximum number of open watch streams for one cluster. |
 | `--max-affiliate-data-size` | `16384` | Maximum size of one encrypted node record in bytes. |
+| `--max-total-bytes` | `67108864` | Maximum size of all stored node records and endpoints together in bytes, including about 128 bytes per node and 64 bytes per endpoint for bookkeeping. Open watch streams and snapshots need memory on top of it, so keep it well below the memory limit of the container. |
+| `--max-watchers` | `4096` | Maximum number of open watch streams across all clusters. |
 | `--max-ttl` | `1h` | Upper bound for the TTL requested by clients; longer TTLs are shortened to this value. |
 | `--log-level` | `info` | Log level: `debug`, `info`, `warn` or `error`. Logs are written to stderr as JSON. |
 | `--version` | | Print the version and exit. |
