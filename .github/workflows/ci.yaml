@@ -21,6 +21,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # Our runners keep their module cache between jobs; restoring the
+          # Actions cache on top of it fails on files that already exist.
+          cache: false
 
       - name: Check formatting
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
@@ -28,8 +31,16 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Install a C compiler for the race detector
+        # -race needs cgo, and Go turns cgo off when it finds no compiler.
+        run: |
+          if ! command -v gcc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends gcc libc6-dev
+          fi
+
       - name: Test
-        run: go test -race -count=1 ./...
+        run: CGO_ENABLED=1 go test -race -count=1 ./...
 
       - name: Build
         run: CGO_ENABLED=0 go build -trimpath -o discovery-service ./cmd/discovery-service
@@ -42,6 +53,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # Our runners keep their module cache between jobs; restoring the
+          # Actions cache on top of it fails on files that already exist.
+          cache: false
 
       - uses: golangci/golangci-lint-action@v8
         with:

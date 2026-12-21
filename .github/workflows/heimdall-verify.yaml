@@ -25,8 +25,7 @@ env:
   TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 jobs:
   tlc:
-    # The kvm runner group of the organization does not include this
-    # repository; TLC needs no virtualization, so a hosted runner is enough.
+    # TLC needs no virtualization, but runs on our runners like the other jobs.
     runs-on: [self-hosted, heimdall, kvm]
     timeout-minutes: 60
     steps:
