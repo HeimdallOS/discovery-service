@@ -53,6 +53,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -78,6 +79,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build (and push on main and tags)
+        id: image_build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -86,3 +88,16 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VERSION=${{ github.ref_name }}
+      - name: sign images and attest platform SBOMs
+        if: github.event_name == 'push'
+        uses: HeimdallOS/.github/actions/image-evidence@f14757b3fc967c387e6ed7c6f65aceba08dd69f7
+        with:
+          image: ghcr.io/heimdallos/discovery-service@${{ steps.image_build.outputs.digest }}
+          output-directory: image-evidence
+      - name: save platform SBOMs
+        if: always() && github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-evidence
+          path: image-evidence
+          retention-days: 30
