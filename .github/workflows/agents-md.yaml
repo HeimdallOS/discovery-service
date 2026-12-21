@@ -15,7 +15,7 @@ permissions:
   contents: read
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, heimdall, kvm]
     continue-on-error: true
     steps:
       - name: checkout
