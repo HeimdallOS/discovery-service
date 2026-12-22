@@ -4,6 +4,7 @@
 package service_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/ecdsa"
@@ -13,6 +14,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -589,4 +591,51 @@ func TestSingleClusterRestoreSkipsOtherClusters(t *testing.T) {
 		ClusterId: "own", AffiliateId: "a", AffiliateData: []byte("x"), Ttl: durationpb.New(time.Minute),
 	})
 	require.NoError(t, err, "the configured cluster must not be refused because of restored foreign clusters")
+}
+
+// TestTotalBytesOverGRPC reproduces HeimdallOS/heimdall#187 through the
+// protocol: a client that stores 16 KiB records under made-up cluster IDs gets
+// RESOURCE_EXHAUSTED once the memory budget is used up, and the service keeps
+// answering.
+func TestTotalBytesOverGRPC(t *testing.T) {
+	t.Parallel()
+
+	addrs := startService(t, func(cfg *service.Config) {
+		cfg.Limits.MaxTotalBytes = 1 << 20
+	})
+
+	conn, err := grpc.NewClient(addrs.GRPC.String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+
+	defer conn.Close() //nolint:errcheck
+
+	ctx := t.Context()
+	cl := serverpb.NewClusterClient(conn)
+	data := bytes.Repeat([]byte{1}, 16*1024)
+
+	var stored int
+
+	for i := range 1000 {
+		_, err = cl.AffiliateUpdate(ctx, &serverpb.AffiliateUpdateRequest{
+			ClusterId:     fmt.Sprintf("made-up-%d", i),
+			AffiliateId:   "a",
+			AffiliateData: data,
+			Ttl:           durationpb.New(time.Hour),
+		})
+		if err != nil {
+			break
+		}
+
+		stored++
+	}
+
+	require.Equal(t, codes.ResourceExhausted, status.Code(err))
+	assert.Less(t, stored, 64)
+
+	_, err = cl.List(ctx, &serverpb.ListRequest{ClusterId: "made-up-0"})
+	require.NoError(t, err)
+
+	body := httpGet(t, "http://"+addrs.HTTP.String()+"/metrics")
+	assert.Contains(t, body, `discovery_limit_rejections_total{limit="total_bytes"} 1`)
+	assert.Contains(t, body, "discovery_state_bytes")
 }

@@ -161,6 +161,19 @@ func (s *State) ReadSnapshot(r io.Reader) (int, error) {
 				continue
 			}
 
+			// A snapshot written before the memory budget, or with a larger one,
+			// must not bring the state over the budget: the service would run out
+			// of memory again on every start.
+			size := affiliateSize(sa.ID, aff.data, aff.endpoints)
+			if len(c.affiliates) == 0 {
+				size += clusterSize(sc.ID)
+			}
+
+			if s.checkBytes(size) != nil {
+				break
+			}
+
+			s.bytes += size
 			c.affiliates[sa.ID] = aff
 			restored++
 		}

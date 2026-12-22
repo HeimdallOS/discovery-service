@@ -65,8 +65,13 @@ type Config struct {
 type Limits = state.Limits
 
 // DefaultLimits returns the limits used by the command-line flags.
+// Limits.MaxTotalBytes is zero: Run then derives the memory budget from the
+// memory limit of the container.
 func DefaultLimits() Limits {
-	return state.DefaultLimits()
+	limits := state.DefaultLimits()
+	limits.MaxTotalBytes = 0
+
+	return limits
 }
 
 // DefaultConfig returns the defaults used by the command-line flags.
@@ -120,6 +125,12 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger, ready func(Addrs)
 	if cfg.ClusterID != "" {
 		stateOpts = append(stateOpts, state.WithOnlyCluster(cfg.ClusterID))
 	}
+
+	if cfg.Limits.MaxTotalBytes == 0 {
+		cfg.Limits.MaxTotalBytes = memoryBudget(cgroupMemoryFiles)
+	}
+
+	logger.Info("memory budget for the state", "bytes", cfg.Limits.MaxTotalBytes)
 
 	st := state.New(cfg.Limits, stateOpts...)
 	m := metrics.New(st)
