@@ -61,6 +61,9 @@ The CI workflow publishes images to `ghcr.io/heimdallos/discovery-service` for e
 | `--max-endpoints-per-affiliate` | `64` | Maximum number of endpoints stored for one node. |
 | `--max-watchers-per-cluster` | `1024` | Maximum number of open watch streams for one cluster. |
 | `--max-affiliate-data-size` | `16384` | Maximum size of one encrypted node record in bytes. |
+| `--max-total-bytes` | `0` | Memory budget in bytes for all clusters together. A request that would go over it fails with `RESOURCE_EXHAUSTED`, and clusters already stored keep working; a snapshot restored on start is loaded only up to the budget. `0` uses a quarter of the memory limit of the container, or 128 MiB when the container has no limit. |
+| `--max-watchers` | `16384` | Maximum number of open watch streams for all clusters together. |
+| `--max-affiliates-per-client` | `4096` | Maximum number of nodes that one client address may create, so that one client cannot use up the budget for everyone. An IPv6 client is counted by its /64 network. Nodes restored from a snapshot belong to no client. |
 | `--max-ttl` | `1h` | Upper bound for the TTL requested by clients; longer TTLs are shortened to this value. |
 | `--log-level` | `info` | Log level: `debug`, `info`, `warn` or `error`. Logs are written to stderr as JSON. |
 | `--version` | | Print the version and exit. |
@@ -70,6 +73,7 @@ The CI workflow publishes images to `ghcr.io/heimdallos/discovery-service` for e
 The `/metrics` endpoint exposes, among the standard Go and process metrics:
 
 - `discovery_clusters`, `discovery_affiliates`, `discovery_endpoints`, `discovery_watchers`: the current size of the state;
+- `discovery_state_bytes`: the estimated memory that the state takes, to compare with `--max-total-bytes`;
 - `discovery_grpc_requests_total{method,code}` and `discovery_grpc_request_duration_seconds{method}`;
 - `discovery_hello_requests_total{client_version}`;
 - `discovery_limit_rejections_total{limit}`;

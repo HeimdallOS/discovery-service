@@ -106,7 +106,11 @@ func TestUpdateAndList(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, list)
 
-	assert.Equal(t, state.Stats{Clusters: 2, Affiliates: 3, Endpoints: 2}, st.Stats())
+	stats := st.Stats()
+	assert.Positive(t, stats.Bytes)
+
+	stats.Bytes = 0
+	assert.Equal(t, state.Stats{Clusters: 2, Affiliates: 3, Endpoints: 2}, stats)
 }
 
 func TestUpdateCopiesInput(t *testing.T) {

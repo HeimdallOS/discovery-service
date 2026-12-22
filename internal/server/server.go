@@ -82,7 +82,7 @@ func (s *Server) Hello(ctx context.Context, req *serverpb.HelloRequest) (*server
 }
 
 // AffiliateUpdate creates or updates an affiliate.
-func (s *Server) AffiliateUpdate(_ context.Context, req *serverpb.AffiliateUpdateRequest) (*serverpb.AffiliateUpdateResponse, error) {
+func (s *Server) AffiliateUpdate(ctx context.Context, req *serverpb.AffiliateUpdateRequest) (*serverpb.AffiliateUpdateResponse, error) {
 	if err := s.checkCluster(req.GetClusterId()); err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func (s *Server) AffiliateUpdate(_ context.Context, req *serverpb.AffiliateUpdat
 		return nil, status.Errorf(codes.InvalidArgument, "invalid ttl: %v", err)
 	}
 
-	err := s.state.Update(req.GetClusterId(), req.GetAffiliateId(), req.AffiliateData, req.GetAffiliateEndpoints(), req.GetTtl().AsDuration())
+	err := s.state.UpdateFrom(s.clientKey(ctx), req.GetClusterId(), req.GetAffiliateId(), req.AffiliateData, req.GetAffiliateEndpoints(), req.GetTtl().AsDuration())
 	if err != nil {
 		return nil, s.toStatus(err)
 	}
@@ -210,6 +210,27 @@ func (s *Server) toStatus(err error) error {
 	default:
 		return status.Error(codes.Internal, se.Msg)
 	}
+}
+
+// clientKey names the client for Limits.MaxAffiliatesPerClient: its IPv4
+// address, or the /64 network of its IPv6 address, because one host usually
+// owns a whole /64. It is empty when the address is unknown.
+func (s *Server) clientKey(ctx context.Context) string {
+	addr, ok := s.clientAddr(ctx)
+	if !ok {
+		return ""
+	}
+
+	if addr.Is6() {
+		prefix, err := addr.Prefix(64)
+		if err != nil {
+			return addr.String()
+		}
+
+		return prefix.String()
+	}
+
+	return addr.String()
 }
 
 // clientAddr returns the client address, from the configured header if present

@@ -37,7 +37,28 @@ type Limits struct {
 	MaxTTL time.Duration
 	// WatchBuffer is the number of events buffered per watcher before it is disconnected as too slow.
 	WatchBuffer int
+	// MaxTotalBytes bounds the memory that all clusters and affiliates take
+	// together, as estimated by the state. Zero disables the bound.
+	MaxTotalBytes int64
+	// MaxWatchers is the maximum number of open watch streams for all clusters together.
+	MaxWatchers int
+	// MaxAffiliatesPerClient is the maximum number of live affiliates that one
+	// client address has created. Affiliates restored from a snapshot belong to
+	// no client.
+	MaxAffiliatesPerClient int
 }
+
+// DefaultMaxTotalBytes is the memory budget used when the service cannot
+// derive one from its memory limit.
+const DefaultMaxTotalBytes = 128 << 20
+
+// Estimated memory taken by the bookkeeping of one cluster, affiliate and
+// endpoint besides their IDs and data: map entries, structs and slice headers.
+const (
+	clusterOverhead   = 256
+	affiliateOverhead = 192
+	endpointOverhead  = 64
+)
 
 // DefaultLimits returns limits suitable for a small to medium installation.
 func DefaultLimits() Limits {
@@ -51,6 +72,9 @@ func DefaultLimits() Limits {
 		MaxIDLength:              256,
 		MaxTTL:                   time.Hour,
 		WatchBuffer:              256,
+		MaxTotalBytes:            DefaultMaxTotalBytes,
+		MaxWatchers:              16384,
+		MaxAffiliatesPerClient:   4096,
 	}
 }
 
@@ -92,6 +116,9 @@ const (
 	LimitDataSize      = "affiliate_data_size"
 	LimitEndpointSize  = "endpoint_size"
 	LimitIDLength      = "id_length"
+	LimitTotalBytes    = "total_bytes"
+	LimitTotalWatchers = "total_watchers"
+	LimitPerClient     = "affiliates_per_client"
 	limitUnknownReason = "unknown"
 )
 
@@ -129,6 +156,8 @@ type Stats struct {
 	Affiliates int
 	Endpoints  int
 	Watchers   int
+	// Bytes is the estimated memory that clusters and affiliates take.
+	Bytes int64
 }
 
 // GCResult reports what a garbage collection pass removed.
@@ -147,7 +176,22 @@ type affiliate struct {
 	data        []byte
 	dataExpires time.Time // zero when data was never set
 	endpoints   []endpoint
+	// client is the address of the client that created the affiliate, empty
+	// for affiliates restored from a snapshot.
+	client string
 }
+
+// affiliateSize estimates the memory an affiliate with the given ID, data and endpoints takes.
+func affiliateSize(id string, data []byte, endpoints []endpoint) int64 {
+	size := int64(affiliateOverhead + len(id) + len(data))
+	for _, ep := range endpoints {
+		size += int64(endpointOverhead + len(ep.data))
+	}
+
+	return size
+}
+
+func clusterSize(id string) int64 { return int64(clusterOverhead + len(id)) }
 
 func (a *affiliate) hasData() bool { return !a.dataExpires.IsZero() }
 
@@ -181,6 +225,12 @@ type State struct {
 
 	mu       sync.Mutex
 	clusters map[string]*cluster
+	// bytes is the estimated memory of all clusters and affiliates.
+	bytes int64
+	// watchers is the number of open watchers in all clusters.
+	watchers int
+	// perClient counts live affiliates by the address of the client that created them.
+	perClient map[string]int
 }
 
 // Option configures a State.
@@ -206,9 +256,10 @@ func New(limits Limits, opts ...Option) *State {
 	}
 
 	s := &State{
-		limits:   limits,
-		now:      time.Now,
-		clusters: map[string]*cluster{},
+		limits:    limits,
+		now:       time.Now,
+		clusters:  map[string]*cluster{},
+		perClient: map[string]int{},
 	}
 
 	for _, opt := range opts {
@@ -240,6 +291,10 @@ func (s *State) getOrCreateCluster(clusterID string) (*cluster, bool, error) {
 		return nil, false, limitf(LimitClusters, "the service already holds %d clusters, the limit is %d", len(s.clusters), s.limits.MaxClusters)
 	}
 
+	if err := s.checkBytes(clusterSize(clusterID)); err != nil {
+		return nil, false, err
+	}
+
 	c := &cluster{
 		affiliates: map[string]*affiliate{},
 		watchers:   map[*Watcher]struct{}{},
@@ -248,13 +303,49 @@ func (s *State) getOrCreateCluster(clusterID string) (*cluster, bool, error) {
 	return c, true, nil
 }
 
-// Update creates or updates an affiliate.
+// checkBytes reports a limit error if growing the state by delta bytes would
+// exceed Limits.MaxTotalBytes. Must be called with s.mu held.
+func (s *State) checkBytes(delta int64) error {
+	if s.limits.MaxTotalBytes <= 0 || delta <= 0 || s.bytes+delta <= s.limits.MaxTotalBytes {
+		return nil
+	}
+
+	return limitf(LimitTotalBytes, "the service holds about %d bytes and the request needs %d more, the limit is %d bytes", s.bytes, delta, s.limits.MaxTotalBytes)
+}
+
+// removeAffiliate forgets an affiliate in the accounting. Must be called with s.mu held.
+func (s *State) removeAffiliate(id string, aff *affiliate) {
+	s.bytes -= affiliateSize(id, aff.data, aff.endpoints)
+
+	if aff.client != "" {
+		if s.perClient[aff.client] <= 1 {
+			delete(s.perClient, aff.client)
+		} else {
+			s.perClient[aff.client]--
+		}
+	}
+}
+
+// removeCluster deletes an empty cluster. Must be called with s.mu held.
+func (s *State) removeCluster(id string) {
+	delete(s.clusters, id)
+	s.bytes -= clusterSize(id)
+}
+
+// Update creates or updates an affiliate. It is UpdateFrom without a client address.
+func (s *State) Update(clusterID, affiliateID string, data []byte, endpoints [][]byte, ttl time.Duration) error {
+	return s.UpdateFrom("", clusterID, affiliateID, data, endpoints, ttl)
+}
+
+// UpdateFrom creates or updates an affiliate on behalf of the client with the
+// given address. An affiliate counts against Limits.MaxAffiliatesPerClient of
+// the client that created it; an empty address is not limited.
 //
 // data is replaced when it is non-nil and kept as is otherwise. endpoints are merged
 // with the stored ones; each endpoint expires on its own. ttl is capped by Limits.MaxTTL.
 //
 //nolint:gocognit,gocyclo,cyclop
-func (s *State) Update(clusterID, affiliateID string, data []byte, endpoints [][]byte, ttl time.Duration) error {
+func (s *State) UpdateFrom(client, clusterID, affiliateID string, data []byte, endpoints [][]byte, ttl time.Duration) error {
 	if err := s.validateID("cluster ID", clusterID); err != nil {
 		return err
 	}
@@ -308,7 +399,11 @@ func (s *State) Update(clusterID, affiliateID string, data []byte, endpoints [][
 			return limitf(LimitAffiliates, "cluster already has %d affiliates, the limit is %d", len(c.affiliates), s.limits.MaxAffiliatesPerCluster)
 		}
 
-		aff = &affiliate{}
+		if client != "" && s.limits.MaxAffiliatesPerClient > 0 && s.perClient[client] >= s.limits.MaxAffiliatesPerClient {
+			return limitf(LimitPerClient, "this client already created %d affiliates, the limit is %d", s.perClient[client], s.limits.MaxAffiliatesPerClient)
+		}
+
+		aff = &affiliate{client: client}
 	}
 
 	// Merge endpoints into a new slice: expired ones are dropped, known ones get the later expiration.
@@ -362,9 +457,31 @@ func (s *State) Update(clusterID, affiliateID string, data []byte, endpoints [][
 		newDataExpires = expires
 	}
 
+	var oldSize int64
+	if exists {
+		oldSize = affiliateSize(affiliateID, aff.data, aff.endpoints)
+	}
+
+	newSize := affiliateSize(affiliateID, newData, merged)
+
+	clusterBytes := int64(0)
+	if newCluster {
+		clusterBytes = clusterSize(clusterID)
+	}
+
+	if err := s.checkBytes(clusterBytes + newSize - oldSize); err != nil {
+		return err
+	}
+
 	// Everything is validated, apply.
 	if newCluster {
 		s.clusters[clusterID] = c
+	}
+
+	s.bytes += clusterBytes + newSize - oldSize
+
+	if !exists && client != "" {
+		s.perClient[client]++
 	}
 
 	aff.data, aff.dataExpires, aff.endpoints = newData, newDataExpires, merged
@@ -399,11 +516,12 @@ func (s *State) Delete(clusterID, affiliateID string) error {
 		return nil
 	}
 
+	s.removeAffiliate(affiliateID, c.affiliates[affiliateID])
 	delete(c.affiliates, affiliateID)
 	c.broadcast(Event{Affiliate: Affiliate{ID: affiliateID}, Deleted: true})
 
 	if len(c.affiliates) == 0 && len(c.watchers) == 0 {
-		delete(s.clusters, clusterID)
+		s.removeCluster(clusterID)
 	}
 
 	return nil
@@ -490,6 +608,7 @@ func (s *State) GC() GCResult {
 	for clusterID, c := range s.clusters {
 		for id, aff := range c.affiliates {
 			changed := false
+			oldSize := affiliateSize(id, aff.data, aff.endpoints)
 
 			if aff.hasData() && !aff.dataExpires.After(now) {
 				aff.data, aff.dataExpires = nil, time.Time{}
@@ -511,8 +630,11 @@ func (s *State) GC() GCResult {
 				changed = true
 			}
 
+			s.bytes += affiliateSize(id, aff.data, aff.endpoints) - oldSize
+
 			switch {
 			case !aff.hasData() && len(aff.endpoints) == 0:
+				s.removeAffiliate(id, aff)
 				delete(c.affiliates, id)
 				result.Affiliates++
 
@@ -523,7 +645,7 @@ func (s *State) GC() GCResult {
 		}
 
 		if len(c.affiliates) == 0 && len(c.watchers) == 0 {
-			delete(s.clusters, clusterID)
+			s.removeCluster(clusterID)
 			result.Clusters++
 		}
 	}
@@ -536,7 +658,7 @@ func (s *State) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	stats := Stats{Clusters: len(s.clusters)}
+	stats := Stats{Clusters: len(s.clusters), Bytes: s.bytes}
 
 	for _, c := range s.clusters {
 		stats.Affiliates += len(c.affiliates)

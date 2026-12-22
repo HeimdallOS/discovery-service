@@ -98,6 +98,7 @@ func New(st *state.State) *Metrics {
 		gauge("affiliates", "Number of affiliates in memory.", func(s state.Stats) int { return s.Affiliates }),
 		gauge("endpoints", "Number of affiliate endpoints in memory.", func(s state.Stats) int { return s.Endpoints }),
 		gauge("watchers", "Number of open watch streams.", func(s state.Stats) int { return s.Watchers }),
+		gauge("state_bytes", "Estimated memory taken by clusters and affiliates, in bytes.", func(s state.Stats) int { return int(s.Bytes) }),
 	)
 
 	return m

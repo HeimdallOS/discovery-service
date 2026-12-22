@@ -52,6 +52,7 @@ func (w *Watcher) closeLocked() {
 
 	w.closed = true
 	close(w.events)
+	w.state.watchers--
 
 	if c, ok := w.state.clusters[w.clusterID]; ok {
 		delete(c.watchers, w)
@@ -80,6 +81,10 @@ func (s *State) Watch(clusterID string) (*Watcher, []Affiliate, error) {
 	// Read the clock under the lock, as List does.
 	now := s.now()
 
+	if s.limits.MaxWatchers > 0 && s.watchers >= s.limits.MaxWatchers {
+		return nil, nil, limitf(LimitTotalWatchers, "the service already has %d watchers, the limit is %d", s.watchers, s.limits.MaxWatchers)
+	}
+
 	c, newCluster, err := s.getOrCreateCluster(clusterID)
 	if err != nil {
 		return nil, nil, err
@@ -91,7 +96,10 @@ func (s *State) Watch(clusterID string) (*Watcher, []Affiliate, error) {
 
 	if newCluster {
 		s.clusters[clusterID] = c
+		s.bytes += clusterSize(clusterID)
 	}
+
+	s.watchers++
 
 	w := &Watcher{
 		state:     s,
